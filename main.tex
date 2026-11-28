@@ -1,0 +1,83 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[spanish,es-noshorthands]{babel}
+\usepackage{lmodern}
+\usepackage{mathptmx}
+\usepackage[margin=2cm]{geometry}
+\usepackage{graphicx}
+\usepackage{enumitem}
+\usepackage{csquotes}
+\usepackage[backend=biber,style=ieee]{biblatex}
+\addbibresource{referencias.bib}
+\usepackage[hidelinks]{hyperref}
+
+\setlength{\parskip}{3pt}
+\setlength{\parindent}{0pt}
+\setlist{nosep,leftmargin=*}
+
+\newcommand{\apartado}[1]{\par\smallskip\textbf{#1}\par}
+
+\begin{document}
+
+% ===================== CARÁTULA =====================
+\begin{titlepage}
+\centering
+{\large UNIVERSIDAD TÉCNICA ESTATAL DE QUEVEDO\par}
+{\large Facultad de Ciencias de la Computación y Diseño Digital\par}
+{\large Carrera de Ingeniería de Software\par}
+\vspace{2.5cm}
+{\Large \textbf{Sistemas Distribuidos}\par}
+\vspace{0.6cm}
+{\large FORM-IC-01 --- Investigación individual:\\ arquitecturas distribuidas en la industria\par}
+\vspace{0.6cm}
+{\large Caso: LinkedIn y su arquitectura orientada a eventos con Apache Kafka\par}
+\vspace{2.5cm}
+{\large \textbf{Estudiante:} Elian Jossue Mendoza Villarroel\par}
+\vspace{0.3cm}
+{\large \textbf{Semestre:} Sexto\par}
+\vspace{0.3cm}
+{\large \textbf{Semana 5:} 23 al 29 de noviembre de 2026\par}
+\vfill
+{\large Quevedo -- Ecuador\\ 28 de noviembre de 2026\par}
+\end{titlepage}
+
+% ===================== ANÁLISIS (1 página) =====================
+\section*{Análisis del caso: arquitectura orientada a eventos en LinkedIn}
+
+\apartado{1. Descripción del caso}
+LinkedIn usa Apache Kafka, un sistema de publicación/suscripción que la propia empresa creó, como columna vertebral para mover eventos entre sus sistemas: seguimiento de actividad de usuarios, intercambio de mensajes y recolección de métricas, entre otros \cite{lee2019kafka}. En 2019 operaba \textbf{más de 100 clústeres} con \textbf{más de 4\,000 brokers}, \textbf{más de 100\,000 tópicos} y \textbf{7 millones de particiones}, y procesaba \textbf{más de 7 billones de mensajes al día} \cite{lee2019kafka}. Sus clústeres más grandes superan los 140 brokers y alrededor de un millón de réplicas \cite{lee2019kafka}.
+
+\apartado{2. Por qué eligió este estilo y qué tenía antes}
+LinkedIn venía de una base de datos relacional centralizada y pasó a varios sistemas distribuidos: búsqueda, grafo social, Voldemort, Espresso, recomendaciones, OLAP, Hadoop, Teradata e Ingraphs, nueve en total \cite{kreps2013log}. Cada sistema necesitaba datos de los otros y la solución inicial fueron \textbf{tuberías punto a punto}: cada fuente nueva requería configuración a mano, copiar datos se volvió el costo de desarrollo dominante y, con conectividad completa, el número de tuberías crecía como $O(N^2)$ \cite{kreps2013log}. La salida fue un \emph{log} central: los productores publican eventos una sola vez y cada consumidor se suscribe, de modo que el destino solo conoce el log y no los detalles del sistema de origen \cite{kreps2013log}. Este desacoplamiento productor--consumidor mediante un broker es justo lo que define al modelo publicación/suscripción \cite{raptis2023kafka}.
+
+\apartado{3. Beneficios obtenidos}
+\begin{itemize}
+  \item \textbf{Integración lineal:} un sistema nuevo se conecta a un único canal y no a cada consumidor, en lugar de crecer como $O(N^2)$ \cite{kreps2013log}.
+  \item \textbf{Tolerancia a fallos de consumidores:} cada consumidor lee a su ritmo y se pone al día después de una caída o mantenimiento, porque el log amortigua la diferencia de velocidad con los productores \cite{kreps2013log}.
+  \item \textbf{Escalabilidad medible:} de más de 60 mil millones de escrituras únicas al día en 2013 \cite{kreps2013log} a más de 7 billones de mensajes diarios en 2019 \cite{lee2019kafka}, un crecimiento de más de 100 veces sobre la misma arquitectura.
+\end{itemize}
+
+\apartado{4. Desafíos y cómo los resolvió}
+A esa escala aparecieron problemas operativos \cite{lee2019kafka}. (a) El controlador del clúster se volvía lento por presión de memoria y provocaba fallos en cascada; lo resolvieron con parches que reutilizan objetos de metadatos y reducen el registro excesivo. (b) Reiniciar brokers era lento y retrasaba los despliegues, porque solo se puede reiniciar uno a la vez; optimizaron el arranque y el apagado. (c) Retirar un broker defectuoso era difícil porque seguía recibiendo tópicos nuevos; crearon un \emph{modo mantenimiento} que bloquea nuevas asignaciones. (d) Para no depender de cada versión oficial, mantienen ramas propias con sufijo \texttt{-li} y certifican cada versión con tráfico de producción. Por el lado de los datos, Kreps advierte que el log no resuelve por sí solo los esquemas ni su evolución \cite{kreps2013log}; por eso su ecosistema incluye un registro de esquemas Avro \cite{lee2019kafka}. Laigner \emph{et~al.} \cite{laigner2021data} confirman que la gestión y consistencia de datos entre servicios sigue siendo uno de los retos principales en la práctica.
+
+\apartado{5. Aplicación al PFC: Sistema de Gestión Documental de Titulación (UTEQ)}
+Nuestro PFC es un backend monolítico en Spring Boot con frontend Angular y PostgreSQL. Hoy, servicios como matrícula, documentos de titulación, tutorías y DT2 llaman directamente a \texttt{EmailService}, de modo que cada uno conoce a quién notificar. \textbf{Tomaría:} (a) el desacoplamiento productor--consumidor: que esos servicios solo publiquen eventos de dominio (por ejemplo, \texttt{DocumentoSubidoEvent} o \texttt{MatriculaAprobadaEvent}) y que notificaciones y auditoría los escuchen con \texttt{@TransactionalEventListener}, así un nuevo consumidor no obliga a tocar el servicio que lo origina; (b) la definición de un esquema fijo para cada evento desde el inicio. \textbf{No tomaría:} Kafka ni dividir el sistema en microservicios, porque LinkedIn lo necesita por billones de mensajes y decenas de sistemas, y nosotros somos un equipo pequeño con un solo despliegue; los eventos en memoria de Spring bastan. Solo si las notificaciones perdidas por una caída llegan a ser un problema consideraría un broker sencillo como RabbitMQ.
+
+\printbibliography[title={Referencias}]
+
+% ===================== ANEXOS: EVIDENCIAS DE AUTORÍA =====================
+\clearpage
+\section*{Anexo A. Captura de la fuente principal anotada}
+\begin{center}
+\includegraphics[width=0.95\textwidth]{capturas/fuente_linkedin_subrayada.png}\\[2pt]
+\small Fragmentos subrayados del artículo de LinkedIn \cite{lee2019kafka}.
+\end{center}
+
+\section*{Anexo B. Ejemplo de primera mano}
+Cuando hago una compra en Amazon, en pocos segundos ocurren varias cosas por separado: me llega un correo de confirmación, recibo una notificación en la aplicación y el pedido aparece en la sección ``Mis pedidos''. Son reacciones distintas a un mismo hecho: el pedido realizado. Después, cada cambio de estado del paquete (enviado, en camino, entregado) vuelve a generar un correo y una notificación, como si cada estado fuera un evento nuevo que varios servicios escuchan. Además, no todo llega al mismo tiempo: a veces la notificación aparece antes que el correo, lo que indica que cada servicio procesa el evento a su propio ritmo y de forma independiente. Es el mismo modelo de publicación/suscripción que LinkedIn implementa con Kafka: quien genera el evento no necesita saber quién lo va a consumir.
+
+\section*{Anexo C. Declaración de uso de inteligencia artificial}
+Declaro que utilicé el asistente de IA Claude (Anthropic) como apoyo para localizar las fuentes oficiales del caso, proponer una estructura para el análisis, redactar un borrador en \LaTeX{} y preparar el archivo \texttt{.bib}. Verifiqué personalmente las cifras contra los artículos de LinkedIn y abrí cada DOI para comprobar que autores, año, título, revista, volumen y páginas coinciden con la obra real. La elección del caso, la aplicación al PFC, el ejemplo de primera mano y la versión final son responsabilidad mía.
+
+\end{document}
